@@ -31,11 +31,11 @@ async fn main() -> Result<(), sqlx::Error> {
         .connect(&database_url)
         .await?;
 
-    let period = "Month"; // options are "Week", "Fort", "Month"
-    let city  = "Los_Angeles_CA"; //SQL ignores upper/lower case for table names & in name_of_city column
+    let period = "Week"; // options are "Week", "Fort", "Month"
+    let city  = "Seattle_WA"; //SQL ignores upper/lower case for table names & in name_of_city column
     let city_period = format!("{city}_{period}");
-    let tperiod = "tmonth"; // column names in selected db: can be tmonth, tfort, or tweek
-    let mut first_year = 1899; // using a date before 20th century make sure earliest date for that city is used
+    let tperiod = "tweek"; // column names in selected db: can be tmonth, tfort, or tweek
+    let mut first_year = 1926; // using a date before 20th century make sure earliest date for that city is used
     let mut last_year = 2030; // using a future date makes sure the latest valid date for that city is used
 
     let city_low; // must be fn_main scope so just declare it here
@@ -81,8 +81,8 @@ async fn main() -> Result<(), sqlx::Error> {
     let file_name = format!("imgs/{city}_{first_year}_{period}.png");
 
     // calc these here so available to the functions
-    let y_lowest = city_low-10;
-    let y_highest = city_high + 5;
+    let y_lowest = city_low-0; //allows for fuding if avgs get too close to top edge of chart
+    let y_highest = city_high + 0; //allows for fudging if avgs get too close to bottom edge of chart
     let y_range =  y_highest - y_lowest; //neg y_lowest increases y_range
     let pixel_per_degree: f64 = f64::from(AXIS_HEIGHT) / f64::from(y_range);
     let mut zero_line_offset = 0.0;
@@ -185,9 +185,10 @@ fn draw_hi_temps(dwg: &DrawingArea<BitMapBackend, Shift>, period: &str, z_line_o
                     y_adj = (y + z_line_offset).round() as i32;
                 }
                 //println!("BOTTOM_LINE: {BOTTOM_LINE_Y}  Bar length: {y}  zero line: {z_line_offset}  y_adj: {y_adj}");
+                let custom_color = get_warm_colors(tmp);
                 dwg.draw(&Rectangle::new(
                     [(x, BOTTOM_LINE_Y - 2), (x+8, BOTTOM_LINE_Y - y_adj)],
-                    Into::<ShapeStyle>::into(&RED).filled(),
+                    Into::<ShapeStyle>::into(custom_color).filled(), //html magenta
                 ))?
             }   
         },
@@ -209,9 +210,10 @@ fn draw_hi_temps(dwg: &DrawingArea<BitMapBackend, Shift>, period: &str, z_line_o
                 }
                 //let y_adj = ((y + z_line_offset) + pixel_per_degree).round() as i32;
                 //println!("BOTTOM_LINE: {BOTTOM_LINE_Y}  Bar length: {y}  zero line: {z_line_offset}  y_adj: {y_adj}");
+                let custom_color = get_warm_colors(tmp);
                 dwg.draw(&Rectangle::new(
                     [(x, BOTTOM_LINE_Y - 2), (x+18, BOTTOM_LINE_Y - y_adj)],
-                    Into::<ShapeStyle>::into(&RED).filled(),
+                    Into::<ShapeStyle>::into(custom_color).filled(), //html orange red
                 ))?
             }   
         },
@@ -231,17 +233,31 @@ fn draw_hi_temps(dwg: &DrawingArea<BitMapBackend, Shift>, period: &str, z_line_o
                 } else {
                     y_adj = (y + z_line_offset).round() as i32;
                 }
-                //let y_adj = ((y + z_line_offset) + pixel_per_degree).round() as i32;
-                //println!("BOTTOM_LINE: {BOTTOM_LINE_Y}  Bar length: {y}  zero line: {z_line_offset}  y_adj: {y_adj}");
+                let custom_color = get_warm_colors(tmp);
                 dwg.draw(&Rectangle::new(
                     [(x, BOTTOM_LINE_Y - 2), (x+30, BOTTOM_LINE_Y - y_adj)], //2nd y, bigger number = shorter bars
-                    Into::<ShapeStyle>::into(&RED).filled(),
+                    Into::<ShapeStyle>::into(custom_color).filled(),  //html deep pink
                 ))?;
             }
         },
         _ => println!("Unknown Period"),
     }
     Ok(())
+}
+fn get_warm_colors(temp: i32) -> RGBColor {
+    if temp <= 0 { // DodgerBlue
+        RGBColor(30, 144, 255) 
+    } else if temp > 0 && temp <= 25 { // BlueViolet
+        RGBColor(138, 43, 226) 
+    } else if temp > 25 && temp <= 50 { // OliveDrab
+        RGBColor(107, 142, 35) 
+    } else if temp > 50 && temp <= 75 { // MediumSpringGreen
+        RGBColor(0, 250, 154)
+    } else if temp > 75 && temp <= 100 { // Orange 
+        RGBColor(255, 165, 0) 
+    } else {
+        RGBColor(255, 0, 0) // Red
+    }
 }
 
 fn draw_low_temps(dwg: &DrawingArea<BitMapBackend, Shift>, period: &str, z_line_offset: f64, pixel_per_degree: f64, rows: &Vec<MySqlRow>) -> Result<(), Box<dyn std::error::Error>>  {
@@ -265,9 +281,10 @@ fn draw_low_temps(dwg: &DrawingArea<BitMapBackend, Shift>, period: &str, z_line_
                     y_adj = (y + z_line_offset).round() as i32;
                 }
                 //println!("bottom line: {BOTTOM_LINE_Y}  Bar length: {y}  zero line: {z_line_offset}  y_adj: {y_adj}");
+                let custom_color = get_cool_colors(tmp);
                 dwg.draw(&Rectangle::new(
                     [(x, BOTTOM_LINE_Y - 2), (x+8, BOTTOM_LINE_Y - y_adj)],
-                    Into::<ShapeStyle>::into(&GREEN).filled(),
+                    Into::<ShapeStyle>::into(custom_color).filled(), 
                 ))?
             }
         },
@@ -288,10 +305,10 @@ fn draw_low_temps(dwg: &DrawingArea<BitMapBackend, Shift>, period: &str, z_line_
                 } else {
                     y_adj = (y + z_line_offset).round() as i32;
                 }
-                //println!("bottom line: {BOTTOM_LINE_Y}  Bar length: {y}  zero line: {z_line_offset}  y_adj: {y_adj}");
+                let custom_color = get_cool_colors(tmp);
                 dwg.draw(&Rectangle::new(
                     [(x, BOTTOM_LINE_Y - 2), (x+18, BOTTOM_LINE_Y - y_adj)], //2nd y, bigger number = shorter bars
-                    Into::<ShapeStyle>::into(&GREEN).filled(),
+                    Into::<ShapeStyle>::into(custom_color).filled(), 
                 ))?
             }
         },
@@ -312,15 +329,31 @@ fn draw_low_temps(dwg: &DrawingArea<BitMapBackend, Shift>, period: &str, z_line_
                     y_adj = (y + z_line_offset).round() as i32;
                 }
                 //println!("bottom line: {BOTTOM_LINE_Y}  Bar length: {y}  zero line: {z_line_offset}  y_adj: {y_adj}");
+                let custom_color = get_cool_colors(tmp);
                 dwg.draw(&Rectangle::new(
                     [(x, BOTTOM_LINE_Y - 2), (x+30, BOTTOM_LINE_Y - y_adj)], //2nd y, bigger number = shorter bars
-                    Into::<ShapeStyle>::into(&GREEN).filled(),
+                    Into::<ShapeStyle>::into(custom_color).filled(), 
                 ))?;
             }
         },
         _ => println!("Unknown Period"),
     }
     Ok(())    
+}
+fn get_cool_colors(temp: i32) -> RGBColor {
+    if temp <= 0 { //DarkBlue 
+        RGBColor(0,0,139) 
+    } else if temp > 0 && temp <= 25 { // Purple
+        RGBColor(128, 0, 128) 
+    } else if temp > 25 && temp <= 50 { // SaddleBrown
+        RGBColor(139, 69, 19) 
+    } else if temp > 50 && temp <= 75 { // ForestGreen
+        RGBColor(34, 139, 34) 
+    } else if temp > 75 && temp <= 100 { // DarkGoldenRod
+        RGBColor(184, 134, 11) 
+    } else {
+        RGBColor(50, 205, 50)  // HotPink
+    }
 }
 
 fn draw_axes(dwg: &DrawingArea<BitMapBackend, Shift>) -> Result<(), Box<dyn std::error::Error>> {

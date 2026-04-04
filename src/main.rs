@@ -3,6 +3,7 @@ use dotenvy::dotenv;
 use std::env;
 use plotters::prelude::*;
 use plotters::coord::Shift;
+use std::sync::OnceLock; //static initialization lib
 
 const TOP_MARGIN: i32 = 60;
 const BOTTOM_MARGIN: i32 = 40;
@@ -17,31 +18,43 @@ const V_TICK_HEIGHT: i32 = AXIS_HEIGHT / 10;
 const TOP_LINE_Y: i32 = 0 + TOP_MARGIN; //x height of top line of chart, might NOT = TOP_MARGIN
 const BOTTOM_LINE_Y: i32 = TOP_LINE_Y + AXIS_HEIGHT;
 
+// Define static global pool
+static DB_POOL: OnceLock<Pool<MySql>> = OnceLock::new();
+// Helper function to access the pool
+fn get_db_pool() -> &'static Pool<MySql> {
+    DB_POOL.get().expect("Database pool not initialized")
+}
+
 #[tokio::main]
 async fn main() -> Result<(), sqlx::Error> {
     // Load environment variables from a .env file (if needed)
     dotenv().ok();
-
     // Set up the database URL from environment variable
     let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+    // Create a static connection pool
+    DB_POOL.set(MySqlPoolOptions::new()
+        .max_connections(5) // Set the maximum number of connections
+        .connect(&database_url)
+        .await?)
+        .expect("Failed to initialize database pool");
 
     // Create a connection pool
-    let pool: Pool<MySql> = MySqlPoolOptions::new()
+    /*let pool: Pool<MySql> = MySqlPoolOptions::new()
         .max_connections(5) // Set the maximum number of connections
         .connect(&database_url)
         .await?;
-
-    let period = "Week"; // options are "Week", "Fort", "Month"
-    let city  = "Seattle_WA"; //SQL ignores upper/lower case for table names & in name_of_city column
+    */
+    let period = "Fort"; // options are "Week", "Fort", "Month"
+    let city  = "Austin_TX"; //SQL ignores upper/lower case for table names & in name_of_city column
     let city_period = format!("{city}_{period}");
-    let tperiod = "tweek"; // column names in selected db: can be tmonth, tfort, or tweek
+    let tperiod = "tfort"; // column names in selected db: can be tmonth, tfort, or tweek
     let mut first_year = 1926; // using a date before 20th century make sure earliest date for that city is used
-    let mut last_year = 2030; // using a future date makes sure the latest valid date for that city is used
+    let mut last_year = 1930; // using a future date makes sure the latest valid date for that city is used
 
     let city_low; // must be fn_main scope so just declare it here
     let city_high; // must be fn_main scope so just declare it here
     
-    let fn_get_min_max: Result<(i32, i32), sqlx::Error> = get_city_min_max(&pool, city).await;
+    let fn_get_min_max: Result<(i32, i32), sqlx::Error> = get_city_min_max(/*get_db_pool(),*/ city).await;
     match fn_get_min_max { // city_low & city_high here must be initialized in this block to make compiler happy
         Ok(_) => {let min_max: &(i32, i32) = &fn_get_min_max.unwrap();
                 city_low = min_max.0; 
@@ -50,7 +63,7 @@ async fn main() -> Result<(), sqlx::Error> {
         Err(e) =>  {city_low = 0; city_high = 0; eprintln!("Error getting City min max: {}",e)}
     }  
 
-    let first_year_result: Result<Vec<sqlx::mysql::MySqlRow>, sqlx::Error> = get_first_year(&pool, city).await;
+    let first_year_result: Result<Vec<sqlx::mysql::MySqlRow>, sqlx::Error> = get_first_year(/*get_db_pool(),*/ city).await;
     match first_year_result {
         Ok(_) => { 
             let first_year_row = &first_year_result.unwrap(); //unwrap the row
@@ -64,7 +77,7 @@ async fn main() -> Result<(), sqlx::Error> {
         Err(e) => eprintln!("Error executing function: {}", e),
     } 
 
-    let last_year_result: Result<Vec<sqlx::mysql::MySqlRow>, sqlx::Error> = get_last_year(&pool, city).await;
+    let last_year_result: Result<Vec<sqlx::mysql::MySqlRow>, sqlx::Error> = get_last_year(/*get_db_pool(),*/ city).await;
     match last_year_result {
         Ok(_) => { 
             let last_year_row = &last_year_result.unwrap(); //unwrap the row
@@ -85,7 +98,7 @@ async fn main() -> Result<(), sqlx::Error> {
     let y_highest = city_high + 0; //allows for fudging if avgs get too close to bottom edge of chart
     let y_range =  y_highest - y_lowest; //neg y_lowest increases y_range
     let pixel_per_degree: f64 = f64::from(AXIS_HEIGHT) / f64::from(y_range);
-    let mut zero_line_offset = 0.0;
+    let zero_line_offset;
     if y_lowest < 0  { 
         zero_line_offset = (f64::from(y_lowest) * pixel_per_degree).abs(); //
     } else if y_lowest == 0 {
@@ -124,7 +137,7 @@ async fn main() -> Result<(), sqlx::Error> {
     draw_axis_labels(&dwg, x_axis_style, y_axis_style, period, y_lowest, y_highest, y_range).expect("Failed to draw axis labels");
 
     
-    let fn_result: Result<Vec<sqlx::mysql::MySqlRow>, sqlx::Error> = get_temps(&pool, tperiod, &city_period, first_year).await;
+    let fn_result: Result<Vec<sqlx::mysql::MySqlRow>, sqlx::Error> = get_temps(/*get_db_pool(),*/ tperiod, &city_period, first_year).await;
     match fn_result {
         Ok(_) => { 
             print_avgs(period, &city_period, first_year, &fn_result.as_ref().unwrap());
@@ -134,7 +147,7 @@ async fn main() -> Result<(), sqlx::Error> {
         Err(e) => eprintln!("Error getting temperatures from db: {}", e),
     }
      //the following functions seem to work fine and don't need more testing
-    /*let city_list_result: Result<Vec<MySqlRow>, sqlx::Error> = list_cities(&pool).await;
+    /*let city_list_result: Result<Vec<MySqlRow>, sqlx::Error> = list_cities(get_db_pool()).await;
     match city_list_result {
         Ok(_) => { //probably only returns Ok if it found something. otherwise it would return err, no empty check
             let city_list = city_list_result.unwrap();
@@ -146,14 +159,14 @@ async fn main() -> Result<(), sqlx::Error> {
         Err(e) => eprint!("Cities not found, {} ", e),
     }
     let city_to_drop = "spokane_wa";
-    let drop_city_subs_result = drop_city_sub_tables(&pool, city_to_drop).await;
+    let drop_city_subs_result = drop_city_sub_tables(city_to_drop).await;
     match drop_city_subs_result {
         Ok(_) => println!("Dropped sub tables for {city}"),
         Err(e) => eprint!("Error dropping subtables: {e}"),
     }
 
     let city_to_create = "spokane_wa";
-    let create_city_subs_result = create_city_sub_tables(&pool, city_to_create).await;
+    let create_city_subs_result = create_city_sub_tables(city_to_create).await;
     match create_city_subs_result {
         Ok(_) => println!("Created sub tables for {city}"),
         Err(e) => eprint!("Error creating subtables: {e}"),
@@ -486,10 +499,10 @@ fn draw_axis_labels(dwg: &DrawingArea<BitMapBackend, Shift>,
     }
     Ok(())
 }
-async fn get_city_min_max(pool: &Pool<MySql>, city: &str) -> Result<(i32, i32), sqlx::Error> {
+async fn get_city_min_max(city: &str) -> Result<(i32, i32), sqlx::Error> {
     let query_string = format!("SELECT min_temp, max_temp FROM city_names WHERE name_of_city = '{}'", city); // Adjust table name as needed
     let rows: Vec<sqlx::mysql::MySqlRow> = sqlx::query(&query_string)
-        .fetch_all(pool)
+        .fetch_all(DB_POOL.get().expect("Database pool not initialized"))
         .await?; // had to make this function return a Result to use the ? operator
 
     let lo: i32 = rows[0].get(0);
@@ -498,10 +511,10 @@ async fn get_city_min_max(pool: &Pool<MySql>, city: &str) -> Result<(i32, i32), 
     Ok((lo, hi))
 }
 
-async fn get_temps(pool: &Pool<MySql>, tperiod: &str, city: &str, year: i32) -> Result<Vec<MySqlRow>, sqlx::Error> {
+async fn get_temps(tperiod: &str, city: &str, year: i32) -> Result<Vec<MySqlRow>, sqlx::Error> {
     let query_string = format!("SELECT tyear, {}, tmax, tmin FROM {} WHERE tyear = {}", tperiod, city, year ); // Adjust table name as needed
     let rows: Vec<sqlx::mysql::MySqlRow> = sqlx::query(&query_string)
-        .fetch_all(pool)
+        .fetch_all(DB_POOL.get().expect("Database pool not initialized"))
         .await?; // had to make this function return a Result to use the ? operator
     Ok(rows)
 }
@@ -530,25 +543,25 @@ fn print_avgs(tperiod: &str, city: &str, year: i32, rows: &Vec<MySqlRow>) {
         println!("{}-{}: Avg Hi={}, Avg Lo={}", year, week, hi_temp, lo_temp);
     }
 }
-async fn list_cities(pool: &Pool<MySql>) -> Result<Vec<MySqlRow>, sqlx::Error> {
+async fn list_cities() -> Result<Vec<MySqlRow>, sqlx::Error> {
     let query_string = format!("SELECT name_of_city FROM city_names"); 
     let rows: Vec<sqlx::mysql::MySqlRow> = sqlx::query(&query_string)
-        .fetch_all(pool)
+        .fetch_all(DB_POOL.get().expect("Database pool not initialized"))
         .await?; 
     Ok(rows)
 }
-async fn drop_city_sub_tables(pool: &Pool<MySql>, city: &str) -> Result<(), sqlx::Error>{
+async fn drop_city_sub_tables(city: &str) -> Result<(), sqlx::Error>{
     let city_sub_month = format!("{city}_month");
     let city_sub_fort = format!("{city}_fort"); 
     let city_sub_week = format!("{city}_week"); 
 
     let drop_stmt = format!("DROP TABLE IF EXISTS {city_sub_month},{city_sub_fort},{city_sub_week};");
 
-    let _result = sqlx::query(&drop_stmt).execute(pool).await?;
+    let _result = sqlx::query(&drop_stmt).execute(DB_POOL.get().expect("Database pool not initialized")).await?;
 
     Ok(())
 }
-async fn create_city_sub_tables(pool: &Pool<MySql>, city: &str) -> Result<(), sqlx::Error> {
+async fn create_city_sub_tables(city: &str) -> Result<(), sqlx::Error> {
     let city_sub_month = format!("{city}_month");
     let city_sub_fort = format!("{city}_fort"); 
     let city_sub_week = format!("{city}_week"); 
@@ -562,7 +575,7 @@ async fn create_city_sub_tables(pool: &Pool<MySql>, city: &str) -> Result<(), sq
   `tmin` smallint(6) DEFAULT NULL,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci ;"#, city_sub_month);
-    let _result = sqlx::query(&create_month_stmt).execute(pool).await?;
+    let _result = sqlx::query(&create_month_stmt).execute(DB_POOL.get().expect("Database pool not initialized")).await?;
 
     let create_week_stmt = format!(r#"CREATE TABLE if NOT exists `{}` (
   `id` int(11) NOT NULL,
@@ -573,7 +586,7 @@ async fn create_city_sub_tables(pool: &Pool<MySql>, city: &str) -> Result<(), sq
   `tmin` smallint(6) DEFAULT NULL,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;"#, city_sub_week);
-    let _result2 = sqlx::query(&create_week_stmt).execute(pool).await?;
+    let _result2 = sqlx::query(&create_week_stmt).execute(DB_POOL.get().expect("Database pool not initialized")).await?;
 
     let create_fort_stmt = format!(r#"CREATE TABLE if NOT EXISTS `{}` (
   `id` int(11) NOT NULL,
@@ -584,24 +597,24 @@ async fn create_city_sub_tables(pool: &Pool<MySql>, city: &str) -> Result<(), sq
   `tmin` smallint(6) DEFAULT NULL,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;"#, city_sub_fort);
-    let _result3 = sqlx::query(&create_fort_stmt).execute(pool).await?;
+    let _result3 = sqlx::query(&create_fort_stmt).execute(DB_POOL.get().expect("Database pool not initialized")).await?;
 
     Ok(())
 }
 
-async fn get_first_year(pool: &Pool<MySql>,  city: &str) -> Result<Vec<MySqlRow>, sqlx::Error> {
+async fn get_first_year(city: &str) -> Result<Vec<MySqlRow>, sqlx::Error> {
     let query_stmt_string = format!("SELECT tdate FROM {city} order by tdate asc limit 1");
     let rows: Vec<sqlx::mysql::MySqlRow> = sqlx::query(&query_stmt_string)
-        .fetch_all(pool)
+        .fetch_all(DB_POOL.get().expect("Database pool not initialized"))
         .await?; 
     //println!("Number of First Year Rows found: {}", rows.len());
     Ok(rows)
 }
 
-async fn get_last_year(pool: &Pool<MySql>,  city: &str) -> Result<Vec<MySqlRow>, sqlx::Error> {
+async fn get_last_year(city: &str) -> Result<Vec<MySqlRow>, sqlx::Error> {
     let query_stmt_string = format!("SELECT tdate FROM {city} order by tdate desc limit 1");
     let rows: Vec<sqlx::mysql::MySqlRow> = sqlx::query(&query_stmt_string)
-        .fetch_all(pool)
+        .fetch_all(DB_POOL.get().expect("Database pool not initialized"))
         .await?; // had to make this function return a Result to use the ? operator
     //println!("Number of Last Year Rows found: {}", rows.len());
     Ok(rows)
